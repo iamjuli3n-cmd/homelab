@@ -1,0 +1,12 @@
+# Build output
+/target/
+
+# Local secrets (bot tokens, chat ids...)
+.env
+.env.*
+
+# Editors / OS
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
