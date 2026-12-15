@@ -1,5 +1,7 @@
 # homelab
 
+[![CI](https://github.com/iamjuli3n-cmd/homelab/actions/workflows/ci.yml/badge.svg)](https://github.com/iamjuli3n-cmd/homelab/actions/workflows/ci.yml)
+
 Small Rust tools that run around a self-hosted home server (Nextcloud + Jellyfin on an old tower):
 they protect the data, watch the machine and automate the chores.
 
