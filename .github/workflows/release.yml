@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Dry run: build and check the binary without publishing, so a broken build is found before tagging.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - Cargo.lock
+      - "**/Cargo.toml"
+
+permissions:
+  contents: write # needed to create the release
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-unknown-linux-musl
+  # On a pull request, ref_name looks like "18/merge", which is not a valid file name.
+  ASSET: notif-${{ github.ref_type == 'tag' && github.ref_name || 'dry-run' }}-x86_64-linux
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install the musl C compiler
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build
+        run: cargo build --release --locked -p notif --target "$TARGET"
+
+      - name: Prepare the binary and its checksum
+        run: |
+          cp "target/$TARGET/release/notif" "$ASSET"
+          sha256sum "$ASSET" > "$ASSET.sha256"
+
+      - name: Check the binary
+        run: |
+          file "$ASSET"
+          # Rust may produce a static-pie binary: also static, but named differently by `file`.
+          file "$ASSET" | grep -E 'statically linked|static-pie linked'
+          "./$ASSET" --help
+          sha256sum -c "$ASSET.sha256"
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md"
