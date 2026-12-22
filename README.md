@@ -23,6 +23,16 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
+Test quality checks (before each release):
+
+```sh
+cargo llvm-cov --workspace --open        # line-by-line coverage report in the browser
+cargo mutants --workspace --in-place     # inject bugs, check that tests catch them
+```
+
+`--in-place` mutates the working tree and restores it afterwards: commit your work first.
+It avoids a build failure of `aws-lc-sys` when cargo-mutants copies the project to a temporary folder on Windows.
+
 ## Deployment
 
 Each release publishes static Linux binaries on the
