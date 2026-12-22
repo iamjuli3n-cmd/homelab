@@ -8,6 +8,11 @@ use crate::{Error, Notification, Priority};
 /// Base URL of the official Telegram Bot API.
 pub const DEFAULT_API_BASE: &str = "https://api.telegram.org";
 
+/// Environment variable holding the bot token.
+pub const ENV_BOT_TOKEN: &str = "TELEGRAM_BOT_TOKEN";
+/// Environment variable holding the chat id.
+pub const ENV_CHAT_ID: &str = "TELEGRAM_CHAT_ID";
+
 // A dead network must not hang a cron job forever.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -35,6 +40,23 @@ impl TelegramClient {
             bot_token: bot_token.into(),
             chat_id: chat_id.into(),
         })
+    }
+
+    /// Builds a client from `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+    pub fn from_env() -> Result<Self, Error> {
+        // .ok(): an absent or non-UTF-8 variable becomes None, handled like "missing".
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// Builds a client from any key → value source. `from_env` uses the real environment,
+    /// tests pass a closure over a `HashMap`.
+    // Dependency injection: the caller decides where values come from,
+    // so tests never have to touch the real (process-wide) environment.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
+        // Token first: with nothing configured, the error names the token.
+        let bot_token = required(&lookup, ENV_BOT_TOKEN)?;
+        let chat_id = required(&lookup, ENV_CHAT_ID)?;
+        Self::new(bot_token, chat_id)
     }
 
     /// Uses another API base URL (used by tests to target a mock server).
@@ -82,6 +104,15 @@ impl TelegramClient {
     }
 }
 
+/// Looks `name` up and returns its trimmed value, or `MissingSetting` if absent or blank.
+// `&impl Fn`: borrows the closure, so from_lookup can call it twice.
+fn required(lookup: &impl Fn(&str) -> Option<String>, name: &'static str) -> Result<String, Error> {
+    lookup(name)
+        .map(|value| value.trim().to_owned()) // Option<String> -> Option<String> without spaces
+        .filter(|value| !value.is_empty()) // Some("") becomes None
+        .ok_or(Error::MissingSetting(name)) // Option -> Result
+}
+
 /// Telegram errors look like `{"ok":false,"error_code":401,"description":"Unauthorized"}`.
 /// Returns that description, or the raw body if it is not such JSON.
 fn api_description(body: &str) -> String {
@@ -104,6 +135,8 @@ impl fmt::Debug for TelegramClient {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
 
     fn client() -> TelegramClient {
@@ -155,6 +188,87 @@ mod tests {
         assert_eq!(
             client().request_body(&n, "tower")["disable_notification"],
             false
+        );
+    }
+
+    /// Fake environment: a closure over a HashMap, so no real variable is ever read or written.
+    // `move` gives the closure ownership of the map; `impl Fn` hides the closure's unnamed type.
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |name| map.get(name).cloned()
+    }
+
+    #[test]
+    fn from_lookup_reads_both_settings() {
+        let client =
+            TelegramClient::from_lookup(fake_env(&[(ENV_BOT_TOKEN, "T"), (ENV_CHAT_ID, "42")]))
+                .unwrap();
+        assert_eq!(
+            client.send_message_url(),
+            "https://api.telegram.org/botT/sendMessage"
+        );
+    }
+
+    #[test]
+    fn from_lookup_trims_values() {
+        let client = TelegramClient::from_lookup(fake_env(&[
+            (ENV_BOT_TOKEN, "  T  "),
+            (ENV_CHAT_ID, " 42 "),
+        ]))
+        .unwrap();
+        assert_eq!(
+            client.send_message_url(),
+            "https://api.telegram.org/botT/sendMessage"
+        );
+        assert!(format!("{client:?}").contains("chat_id: \"42\""));
+    }
+
+    #[test]
+    fn missing_token_is_reported() {
+        let result = TelegramClient::from_lookup(fake_env(&[(ENV_CHAT_ID, "42")]));
+        // Error is not PartialEq (it may hold a reqwest::Error), so match the variant instead.
+        assert!(matches!(
+            result,
+            Err(Error::MissingSetting("TELEGRAM_BOT_TOKEN"))
+        ));
+    }
+
+    #[test]
+    fn missing_chat_id_is_reported() {
+        let result = TelegramClient::from_lookup(fake_env(&[(ENV_BOT_TOKEN, "T")]));
+        assert!(matches!(
+            result,
+            Err(Error::MissingSetting("TELEGRAM_CHAT_ID"))
+        ));
+    }
+
+    #[test]
+    fn blank_token_counts_as_missing() {
+        let result =
+            TelegramClient::from_lookup(fake_env(&[(ENV_BOT_TOKEN, "   "), (ENV_CHAT_ID, "42")]));
+        assert!(matches!(
+            result,
+            Err(Error::MissingSetting("TELEGRAM_BOT_TOKEN"))
+        ));
+    }
+
+    #[test]
+    fn empty_environment_reports_token_first() {
+        let result = TelegramClient::from_lookup(fake_env(&[]));
+        assert!(matches!(
+            result,
+            Err(Error::MissingSetting("TELEGRAM_BOT_TOKEN"))
+        ));
+    }
+
+    #[test]
+    fn missing_setting_message_names_the_variable() {
+        assert_eq!(
+            Error::MissingSetting(ENV_CHAT_ID).to_string(),
+            "environment variable `TELEGRAM_CHAT_ID` is missing or empty"
         );
     }
 

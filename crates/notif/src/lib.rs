@@ -10,4 +10,4 @@ mod telegram;
 pub use error::Error;
 pub use notification::Notification;
 pub use priority::{ParsePriorityError, Priority};
-pub use telegram::{DEFAULT_API_BASE, TelegramClient};
+pub use telegram::{DEFAULT_API_BASE, ENV_BOT_TOKEN, ENV_CHAT_ID, TelegramClient};

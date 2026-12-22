@@ -20,4 +20,9 @@ pub enum Error {
         /// Telegram's explanation, e.g. "Unauthorized".
         description: String,
     },
+
+    /// A required setting is absent or empty.
+    // &'static str: always one of the ENV_* constants, so no allocation is needed.
+    #[error("environment variable `{0}` is missing or empty")]
+    MissingSetting(&'static str),
 }

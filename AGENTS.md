@@ -25,7 +25,8 @@ Rules for any coding agent working in this repository. Read this file, then the 
 ## How to work on an issue
 
 1. Branch from `main`: `<type>/<issue-number>-<short-name>`, e.g. `feat/2-notification-types`.
-2. Create or modify **only** the files listed in the issue.
+2. Create or modify **only** the files listed in the issue. Exception: `Cargo.lock`, updated by cargo itself
+   when a dependency is added; commit it, never edit it by hand.
 3. **Never add a dependency** that the issue does not list.
 4. Write one test per row of the issue's test table, named after what it checks.
 5. If something cannot be done as specified, **stop and explain why**. Never weaken or delete a test,
