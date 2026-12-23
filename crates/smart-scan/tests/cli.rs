@@ -12,11 +12,11 @@ fn lock() -> MutexGuard<'static, ()> {
     ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `smart-scan check`, without the Telegram variables of the machine running the tests.
-fn check() -> Command {
+/// `smart-scan <subcommand>`, without the Telegram variables of the machine running the tests.
+fn smart_scan(subcommand: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_smart-scan"));
     command
-        .arg("check")
+        .arg(subcommand)
         .env_remove("TELEGRAM_BOT_TOKEN")
         .env_remove("TELEGRAM_CHAT_ID");
     command
@@ -33,7 +33,8 @@ fn stderr(output: &Output) -> String {
 
 #[test]
 fn missing_smartctl_is_an_error() {
-    let output = run(check().args(["--dry-run", "--smartctl", "definitely-not-a-program"]));
+    let output =
+        run(smart_scan("check").args(["--dry-run", "--smartctl", "definitely-not-a-program"]));
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("could not run smartctl"));
 }
@@ -90,8 +91,8 @@ esac
             self.dir.path().join("state.json")
         }
 
-        fn check(&self) -> Command {
-            let mut command = check();
+        fn command(&self, subcommand: &str) -> Command {
+            let mut command = smart_scan(subcommand);
             command.arg("--state").arg(self.state());
             command
                 .arg("--smartctl")
@@ -107,7 +108,7 @@ esac
     #[test]
     fn healthy_disk_gives_no_alert() {
         let machine = Machine::new(&[("sda", HEALTHY.to_owned())]);
-        let output = run(machine.check().arg("--dry-run"));
+        let output = run(machine.command("check").arg("--dry-run"));
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(stdout(&output), "no alert\n");
         assert!(!machine.state().exists());
@@ -123,7 +124,7 @@ esac
         reallocated["raw"]["value"] = json!(8);
 
         let machine = Machine::new(&[("sda", disk.to_string())]);
-        let output = run(machine.check().arg("--dry-run"));
+        let output = run(machine.command("check").arg("--dry-run"));
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert!(stdout(&output).contains("[critical] Secteurs défectueux en hausse"));
         assert!(stdout(&output).contains("0 -> 8"));
@@ -136,7 +137,7 @@ esac
             "messages": [{ "string": "Permission denied" }]
         } });
         let machine = Machine::new(&[("sda", denied.to_string()), ("sdb", HEALTHY.to_owned())]);
-        let output = run(machine.check().arg("--dry-run"));
+        let output = run(machine.command("check").arg("--dry-run"));
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert!(stdout(&output).contains("[info] Disque non surveillé"));
         assert!(stderr(&output).contains("/dev/sda: smartctl failed: Permission denied"));
@@ -146,7 +147,7 @@ esac
     fn invalid_state_file_is_an_error_and_is_kept() {
         let machine = Machine::new(&[("sda", HEALTHY.to_owned())]);
         fs::write(machine.state(), "not json").unwrap();
-        let output = run(machine.check().arg("--dry-run"));
+        let output = run(machine.command("check").arg("--dry-run"));
         assert_eq!(output.status.code(), Some(1));
         assert!(stderr(&output).contains("invalid state file"));
         assert_eq!(fs::read_to_string(machine.state()).unwrap(), "not json");
@@ -155,7 +156,7 @@ esac
     #[test]
     fn missing_token_is_an_error_even_without_alert() {
         let machine = Machine::new(&[("sda", HEALTHY.to_owned())]);
-        let output = run(&mut machine.check());
+        let output = run(&mut machine.command("check"));
         assert_eq!(output.status.code(), Some(1));
         assert!(stderr(&output).contains("TELEGRAM_BOT_TOKEN"));
         assert!(!machine.state().exists());
@@ -166,11 +167,32 @@ esac
         let machine = Machine::new(&[("sda", HEALTHY.to_owned())]);
         // Fake settings are safe here: a healthy disk sends no message.
         let output = run(machine
-            .check()
+            .command("check")
             .env("TELEGRAM_BOT_TOKEN", "fake")
             .env("TELEGRAM_CHAT_ID", "0"));
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         let state = fs::read_to_string(machine.state()).unwrap();
         assert!(state.contains("TESTSERIAL1"));
+    }
+
+    #[test]
+    fn recap_lists_the_disk_and_keeps_the_state() {
+        let machine = Machine::new(&[("sda", HEALTHY.to_owned())]);
+        let output = run(machine.command("recap").arg("--dry-run"));
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(
+            stdout(&output),
+            "[info] Bilan hebdomadaire des disques: \
+             ST1000DM003-1SB102 (TESTSERIAL1) : ok, 33 °C, secteurs défectueux : 0\n"
+        );
+        assert!(!machine.state().exists());
+    }
+
+    #[test]
+    fn recap_needs_the_telegram_settings() {
+        let machine = Machine::new(&[("sda", HEALTHY.to_owned())]);
+        let output = run(&mut machine.command("recap"));
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(&output).contains("TELEGRAM_BOT_TOKEN"));
     }
 }

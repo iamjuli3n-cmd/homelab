@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use notif::{Notification, TelegramClient};
-use smart_scan::{Reading, Smartctl, State, evaluate};
+use smart_scan::{Reading, Smartctl, State, evaluate, recap};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -22,6 +22,8 @@ struct Cli {
 enum Command {
     /// Compare the disks with the previous run and send an alert for every new problem
     Check(ScanArgs),
+    /// Send a summary of every disk; does not change the saved values
+    Recap(ScanArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -36,7 +38,7 @@ struct ScanArgs {
     /// smartctl program to run
     #[arg(long, value_name = "PATH", default_value = "smartctl")]
     smartctl: PathBuf,
-    /// Print the alerts instead of sending them, and do not write the state
+    /// Print the messages instead of sending them, and do not write the state
     #[arg(long)]
     dry_run: bool,
 }
@@ -65,6 +67,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<(), CliError> {
     match cli.command {
         Command::Check(args) => check(&args),
+        Command::Recap(args) => send_recap(&args),
     }
 }
 
@@ -78,17 +81,34 @@ fn check(args: &ScanArgs) -> Result<(), CliError> {
         return Ok(());
     }
 
-    // Created even without alert: a missing token must be noticed today,
-    // not on the day a disk fails.
-    let client = TelegramClient::from_env()?;
-    let hostname = gethostname::gethostname().to_string_lossy().into_owned();
-    for alert in &alerts {
-        client.send(alert, &hostname)?;
-    }
-
+    send(&alerts)?;
     // Last on purpose: if an alert could not be sent, `?` has already returned,
     // the state is not saved and the next run finds the same problems again.
     new.save(&args.state)?;
+    Ok(())
+}
+
+fn send_recap(args: &ScanArgs) -> Result<(), CliError> {
+    let state = State::load(&args.state)?;
+    let readings = read_disks(&Smartctl::new(&args.smartctl))?;
+    let messages = [recap(&state, &readings)];
+
+    if args.dry_run {
+        println!("{}", describe(&messages));
+        return Ok(());
+    }
+    send(&messages)
+}
+
+/// Sends every message to Telegram, stopping at the first failure.
+fn send(messages: &[Notification]) -> Result<(), CliError> {
+    // Created even when there is nothing to send: a missing token must be noticed today,
+    // not on the day a disk fails.
+    let client = TelegramClient::from_env()?;
+    let hostname = gethostname::gethostname().to_string_lossy().into_owned();
+    for message in messages {
+        client.send(message, &hostname)?;
+    }
     Ok(())
 }
 
@@ -144,8 +164,10 @@ mod tests {
 
     fn parse_check(args: &[&str]) -> Result<ScanArgs, clap::Error> {
         let cli = Cli::try_parse_from([&["smart-scan", "check"], args].concat())?;
-        let Command::Check(args) = cli.command;
-        Ok(args)
+        match cli.command {
+            Command::Check(args) => Ok(args),
+            Command::Recap(_) => panic!("expected the check command"),
+        }
     }
 
     #[test]
@@ -167,6 +189,16 @@ mod tests {
         let args = args.unwrap();
         assert_eq!(args.state, Path::new("s.json"));
         assert_eq!(args.smartctl, Path::new("/opt/s"));
+        assert!(args.dry_run);
+    }
+
+    #[test]
+    fn recap_has_the_same_options() {
+        let cli = Cli::try_parse_from(["smart-scan", "recap", "--state", "s.json", "--dry-run"]);
+        let Command::Recap(args) = cli.unwrap().command else {
+            panic!("expected the recap command");
+        };
+        assert_eq!(args.state, Path::new("s.json"));
         assert!(args.dry_run);
     }
 
