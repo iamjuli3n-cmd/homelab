@@ -6,6 +6,7 @@ Rules for any coding agent working in this repository. Read this file, then the 
 
 - Cargo workspace: one crate per homelab tool, under `crates/`.
 - `crates/notif`: library + `notif` binary that sends alerts to Telegram.
+- `crates/smart-scan`: warns when a disk starts to fail, from the output of `smartctl`.
 - Work is driven by GitHub issues. The issue's **Implementation spec** section is the source of truth.
 
 ## Environment (newer than your training data, trust this list)
@@ -15,6 +16,7 @@ Rules for any coding agent working in this repository. Read this file, then the 
   pass values as parameters instead (e.g. a function that takes a lookup closure).
 - Use exactly the dependency lines given in the issue. Known current versions:
   - `thiserror = "2"`
+  - `serde = { version = "1", features = ["derive"] }`
   - `reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }`
     (the TLS feature is named `rustls`, **not** `rustls-tls`)
   - `serde_json = "1"`, `clap = { version = "4", features = ["derive"] }`, `gethostname = "1"`
