@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/iamjuli3n-cmd/homelab/actions/workflows/ci.yml/badge.svg)](https://github.com/iamjuli3n-cmd/homelab/actions/workflows/ci.yml)
 
-Small Rust tools that run around a self-hosted home server (Nextcloud + Jellyfin on an old tower):
+Small Rust tools that run around a self-hosted home server (Immich + Jellyfin on an old tower):
 they protect the data, watch the machine and automate the chores.
 
 ## Tools
@@ -13,6 +13,8 @@ they protect the data, watch the machine and automate the chores.
 
 More tools (disk SMART monitor, system monitor, media renamer, duplicate finder…) will join the
 workspace and reuse `notif` to report problems.
+
+The code and docs are in English; the alerts written by the tools are in French, for the people who receive them.
 
 ## Development
 
