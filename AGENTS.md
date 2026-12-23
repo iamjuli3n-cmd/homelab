@@ -50,6 +50,7 @@ cargo test
 - Every public item has a `///` doc comment.
 - No `unsafe`.
 - Everything in English: code, comments, docs, commit messages.
+  One exception: the alert texts sent to Telegram are in French, exactly as written in the issue.
 
 ## Tests
 
