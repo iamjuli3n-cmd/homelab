@@ -10,7 +10,7 @@ they protect the data, watch the machine and automate the chores.
 | Crate | Purpose | Status |
 |-------|---------|--------|
 | [`notif`](crates/notif) | Send alerts to Telegram, from Rust code or from shell scripts | ✅ released ([v0.1.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.1.0)) |
-| [`smart-scan`](crates/smart-scan) | Warn when a disk starts to fail, from its SMART data | 🚧 in progress (v0.1) |
+| [`smart-scan`](crates/smart-scan) | Warn when a disk starts to fail, from its SMART data | 🚧 in progress (v0.1.0) |
 
 More tools (system monitor, media renamer, duplicate finder…) will join the
 workspace and reuse `notif` to report problems.
