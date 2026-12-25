@@ -1490,6 +1490,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "telescreen"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
