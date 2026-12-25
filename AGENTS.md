@@ -8,6 +8,7 @@ Rules for any coding agent working in this repository. Read this file, then the 
 - `crates/notif`: library + `notif` binary that sends alerts to Telegram.
 - `crates/smart-scan`: warns when a disk starts to fail, from the output of `smartctl`.
 - `crates/telescreen`: watches temperatures and memory all day. Must stay tiny: no dependency beyond those listed in its issues.
+- `crates/minitrue`: files films and series into the Jellyfin library. Never guesses a title, never overwrites a file.
 - Work is driven by GitHub issues. The issue's **Implementation spec** section is the source of truth.
 
 ## Environment (newer than your training data, trust this list)
