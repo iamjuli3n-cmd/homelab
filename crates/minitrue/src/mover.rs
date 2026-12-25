@@ -236,6 +236,15 @@ mod tests {
         }
 
         #[test]
+        fn place_that_cannot_be_checked_is_not_free() {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("a.mkv");
+            fs::write(&file, "film").unwrap();
+            // A file is not a folder: the system cannot tell what is inside.
+            assert!(is_free(&file, &file.join("b.mkv")).is_err());
+        }
+
+        #[test]
         fn same_file_through_a_linked_folder_is_kept() {
             let dir = tempfile::tempdir().unwrap();
             let real = dir.path().join("real");
