@@ -60,3 +60,35 @@ jobs:
         if: always()
         run: |
           { echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # Not a required check: a missed mutant can be harmless, so a person decides.
+  mutants:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # With -D warnings, a mutant leaving a variable unused would not compile, so it would not be tested.
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the base branch is needed to compute the diff
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@cargo-mutants
+
+      - name: Test the mutants of the changed code
+        run: |
+          git diff "origin/$GITHUB_BASE_REF"...HEAD > "$RUNNER_TEMP/changes.diff"
+          # Exit code 3: some mutants made the tests hang. They were noticed, so this is not a failure.
+          cargo mutants --workspace --in-place --in-diff "$RUNNER_TEMP/changes.diff" || [ $? -eq 3 ]
+
+      - name: List the missed mutants on the run summary page
+        if: always()
+        run: |
+          if [ -s mutants.out/missed.txt ]; then
+            { echo '### Missed mutants'; echo '```'; cat mutants.out/missed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
