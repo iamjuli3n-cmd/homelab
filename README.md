@@ -46,6 +46,11 @@ Each release publishes static Linux binaries on the
 [Releases](https://github.com/iamjuli3n-cmd/homelab/releases) page.
 The server never builds from source: its own deployment setup pins a release version and downloads the binary.
 
+## Credits
+
+`minitrue` finds titles with [TMDB](https://www.themoviedb.org).
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
 ## License
 
 [MIT](LICENSE)
