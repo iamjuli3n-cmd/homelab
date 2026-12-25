@@ -75,7 +75,7 @@ pub fn find_disks(root: &Path) -> Vec<(String, Sensor)> {
         .filter_map(|directory| {
             let file = ValueFile::open(&directory.join("temp1_input")).ok()?;
             let model = read_trimmed(&directory.join("device/model"))
-                .unwrap_or_else(|| "disque".to_owned()); // shown in the alerts, so in French
+                .unwrap_or_else(|| "inconnu".to_owned()); // shown in the alerts, so in French
             Some((model, Sensor::Temperature(file)))
         })
         .collect()
@@ -226,7 +226,7 @@ mod tests {
     fn disk_model_has_a_fallback() {
         let root = root();
         sensor(&root, "hwmon0", "drivetemp", &[("temp1_input", "33000\n")]);
-        assert_eq!(find_disks(root.path())[0].0, "disque");
+        assert_eq!(find_disks(root.path())[0].0, "inconnu");
     }
 
     #[test]
