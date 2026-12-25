@@ -1,3 +1,6 @@
+use std::io;
+use std::path::PathBuf;
+
 /// Errors returned by this crate.
 // Every reqwest::Error stored here must have gone through `.without_url()`.
 #[derive(Debug, thiserror::Error)]
@@ -26,4 +29,17 @@ pub enum Error {
     /// A required setting is absent or empty.
     #[error("environment variable `{0}` is missing or empty")]
     MissingSetting(&'static str),
+
+    /// Another file already has this name. Nothing was changed.
+    #[error("`{}` already exists", .0.display())]
+    AlreadyExists(PathBuf),
+
+    /// The file system refused a move.
+    #[error("could not move `{}`", path.display())]
+    Move {
+        /// File or folder that was being moved.
+        path: PathBuf,
+        /// Explanation of the system.
+        source: io::Error,
+    },
 }
