@@ -1,11 +1,19 @@
 //! Searches against a mock server: no real request is ever sent.
 
 use std::error::Error as _;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use minitrue::{Candidate, Error, Kind, TmdbClient};
 use mockito::{Server, ServerGuard};
 
 const TOKEN: &str = "secret-token";
+
+/// One request at a time. On a Windows machine with an antivirus, eight or more HTTP clients
+/// working at the same moment all time out. The program itself only ever uses one.
+fn lock() -> MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn client(server: &ServerGuard) -> TmdbClient {
     TmdbClient::new(TOKEN).unwrap().with_api_base(server.url())
@@ -19,6 +27,7 @@ fn search(
     title: &str,
     year: Option<u16>,
 ) -> Result<Vec<Candidate>, Error> {
+    let _guard = lock();
     let mut server = Server::new();
     let mock = server
         .mock("GET", path)
@@ -126,6 +135,7 @@ fn unusable_dates_give_no_year() {
 
 #[test]
 fn rejected_search_keeps_the_explanation() {
+    let _guard = lock();
     let mut server = Server::new();
     server
         .mock("GET", mockito::Matcher::Any)
@@ -142,6 +152,7 @@ fn rejected_search_keeps_the_explanation() {
 
 #[test]
 fn rejected_search_without_json_keeps_the_body() {
+    let _guard = lock();
     let mut server = Server::new();
     server
         .mock("GET", mockito::Matcher::Any)
@@ -167,6 +178,7 @@ fn unexpected_answers_are_errors() {
 
 #[test]
 fn unreachable_server_never_leaks_the_token() {
+    let _guard = lock();
     let client = TmdbClient::new(TOKEN)
         .unwrap()
         .with_api_base("http://127.0.0.1:1");
