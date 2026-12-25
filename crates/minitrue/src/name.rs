@@ -1,3 +1,7 @@
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
 /// Words that never belong to a title: the title ends before them.
 const TECHNICAL: &[&str] = &[
     "480p",
@@ -38,7 +42,7 @@ const TECHNICAL: &[&str] = &[
 const AMBIGUOUS: &[&str] = &["web", "multi", "french", "proper", "extended", "unrated"];
 
 /// Position of one or several episodes stored in the same file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Episodes {
     /// Season number, 0 for the specials.
     pub season: u16,
@@ -48,8 +52,20 @@ pub struct Episodes {
     pub last: u16,
 }
 
+/// `S01E02`, or `S01E01-E02` for several episodes.
+impl fmt::Display for Episodes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // {:02}: at least two digits, completed with zeros.
+        write!(f, "S{:02}E{:02}", self.season, self.first)?;
+        if self.last > self.first {
+            write!(f, "-E{:02}", self.last)?;
+        }
+        Ok(())
+    }
+}
+
 /// What a file name says about its content.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedName {
     /// Title, as written in the file name.
     pub title: String,

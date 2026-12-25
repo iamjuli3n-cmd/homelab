@@ -7,10 +7,7 @@ use crate::Error;
 /// Moves one file, creating the folders it needs. Never replaces an existing file.
 /// Both paths must be on the same file system.
 pub fn move_file(from: &Path, to: &Path) -> Result<(), Error> {
-    let failed = |source| Error::Move {
-        path: from.to_owned(),
-        source,
-    };
+    let failed = |source| failed(from, source);
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder).map_err(failed)?;
     }
@@ -33,27 +30,56 @@ pub fn move_file(from: &Path, to: &Path) -> Result<(), Error> {
 /// Moves an item, file or folder, into `folder`. Adds ` (2)`, ` (3)`... when its name is taken.
 /// Returns its new path.
 pub fn set_aside(item: &Path, folder: &Path) -> Result<PathBuf, Error> {
-    let failed = |source| Error::Move {
-        path: item.to_owned(),
-        source,
-    };
-    fs::create_dir_all(folder).map_err(failed)?;
-    let file_type = fs::symlink_metadata(item).map_err(failed)?.file_type();
+    let to = free_path(item, folder)?;
+    place(item, &to)?;
+    Ok(to)
+}
 
+/// Path that `set_aside` gives to the item.
+pub(crate) fn free_path(item: &Path, folder: &Path) -> Result<PathBuf, Error> {
+    let is_folder = fs::symlink_metadata(item)
+        .map_err(|source| failed(item, source))?
+        .is_dir();
     let mut number = 1;
     loop {
-        let to = folder.join(numbered_name(item, file_type.is_dir(), number));
-        if file_type.is_file() {
-            match move_file(item, &to) {
-                Err(Error::AlreadyExists(_)) => {}
-                result => return result.map(|()| to),
-            }
-        } else if fs::symlink_metadata(&to).is_err() {
-            // Folders and links cannot have two names. Renaming a folder never replaces
-            // another one, unless that one is empty.
-            return fs::rename(item, &to).map(|()| to).map_err(failed);
+        let to = folder.join(numbered_name(item, is_folder, number));
+        if is_free(item, &to).map_err(|source| failed(item, source))? {
+            return Ok(to);
         }
         number += 1;
+    }
+}
+
+/// Moves an item, file or folder, to a free path.
+pub(crate) fn place(item: &Path, to: &Path) -> Result<(), Error> {
+    let failed = |source| failed(item, source);
+    let file_type = fs::symlink_metadata(item).map_err(failed)?.file_type();
+    if file_type.is_file() {
+        return move_file(item, to);
+    }
+    // Folders and links cannot have two names, so they are renamed.
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(Error::AlreadyExists(to.to_owned()));
+    }
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder).map_err(failed)?;
+    }
+    fs::rename(item, to).map_err(failed)
+}
+
+/// True when `item` can be moved to `to`: nothing there, or a move that was interrupted.
+pub(crate) fn is_free(item: &Path, to: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(to) {
+        Ok(_) => is_second_name(item, to),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(err) => Err(err),
+    }
+}
+
+fn failed(path: &Path, source: io::Error) -> Error {
+    Error::Move {
+        path: path.to_owned(),
+        source,
     }
 }
 
