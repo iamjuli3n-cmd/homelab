@@ -11,8 +11,9 @@ they protect the data, watch the machine and automate the chores.
 |-------|---------|--------|
 | [`notif`](crates/notif) | Send alerts to Telegram, from Rust code or from shell scripts | ✅ released ([v0.1.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.1.0)) |
 | [`smart-scan`](crates/smart-scan) | Warn when a disk starts to fail, from its SMART data | 🚧 in progress (v0.2.0) |
+| [`telescreen`](crates/telescreen) | Watch temperatures and memory all day, and shut down before overheating damages the hardware | 🚧 in progress (v0.3.0) |
 
-More tools (system monitor, media renamer, duplicate finder…) will join the
+More tools (media renamer, duplicate finder…) will join the
 workspace and reuse `notif` to report problems.
 
 All the tools share one version number: each [release](https://github.com/iamjuli3n-cmd/homelab/releases) contains all of them.
