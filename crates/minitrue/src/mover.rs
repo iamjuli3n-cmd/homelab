@@ -149,6 +149,19 @@ mod tests {
     }
 
     #[test]
+    fn explanation_of_the_system_is_kept() {
+        // Folders cannot be moved this way: the real reason must be reported.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let Err(Error::Move { source, .. }) = move_file(&folder, &dir.path().join("b")) else {
+            panic!("a folder must be refused");
+        };
+        assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+        assert!(folder.exists());
+    }
+
+    #[test]
     fn files_set_aside_never_replace_each_other() {
         let dir = tempfile::tempdir().unwrap();
         let (item, rejected) = (dir.path().join("a.b.mkv"), dir.path().join("rejected"));
