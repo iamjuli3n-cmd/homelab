@@ -34,6 +34,37 @@ pub enum Error {
     #[error("`{}` already exists", .0.display())]
     AlreadyExists(PathBuf),
 
+    /// The arrival folder could not be read.
+    #[error("could not read the folder")]
+    ReadFolder(#[source] io::Error),
+
+    /// The state file exists but could not be read.
+    #[error("could not read {}", path.display())]
+    ReadState {
+        /// The state file.
+        path: PathBuf,
+        /// Why it failed.
+        source: io::Error,
+    },
+
+    /// The content of the state file is not valid.
+    #[error("invalid state file {}", path.display())]
+    ParseState {
+        /// The state file.
+        path: PathBuf,
+        /// Why it failed.
+        source: serde_json::Error,
+    },
+
+    /// The state file could not be written.
+    #[error("could not write {}", path.display())]
+    WriteState {
+        /// The state file.
+        path: PathBuf,
+        /// Why it failed.
+        source: io::Error,
+    },
+
     /// The file system refused a move.
     #[error("could not move `{}`", path.display())]
     Move {

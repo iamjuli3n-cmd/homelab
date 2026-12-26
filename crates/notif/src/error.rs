@@ -21,6 +21,14 @@ pub enum Error {
         description: String,
     },
 
+    /// Telegram answered with something unexpected.
+    #[error("telegram sent an unexpected answer")]
+    InvalidAnswer,
+
+    /// The data of a button must be 1 to 64 bytes long. Holds the label of the button.
+    #[error("the data of the button `{0}` must be 1 to 64 bytes long")]
+    InvalidChoice(String),
+
     /// A required setting is absent or empty.
     // &'static str: always one of the ENV_* constants, so no allocation is needed.
     #[error("environment variable `{0}` is missing or empty")]
