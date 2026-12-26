@@ -17,22 +17,11 @@ pub fn film_path(film: &Candidate, extension: &str) -> PathBuf {
 /// Path of an episode inside the library:
 /// `series/Dark (2017) [tmdbid-70523]/Season 01/Dark S01E02.mkv`.
 pub fn episode_path(series: &Candidate, episodes: Episodes, extension: &str) -> PathBuf {
-    let Episodes {
-        season,
-        first,
-        last,
-    } = episodes;
-    // {:02}: at least two digits, completed with zeros.
-    let mut file = format!("{} S{season:02}E{first:02}", safe_title(&series.title));
-    if last > first {
-        file.push_str(&format!("-E{last:02}"));
-    }
-    file.push('.');
-    file.push_str(&extension.to_lowercase());
-
+    let title = safe_title(&series.title);
+    let file = format!("{title} {episodes}.{}", extension.to_lowercase());
     Path::new("series")
         .join(folder_name(series))
-        .join(format!("Season {season:02}")) // Jellyfin needs the English word
+        .join(format!("Season {:02}", episodes.season)) // Jellyfin needs the English word
         .join(file)
 }
 
