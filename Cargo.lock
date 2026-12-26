@@ -806,7 +806,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "minitrue"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mockito",
  "reqwest",
@@ -854,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "notif"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "gethostname",
@@ -1427,7 +1427,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smart-scan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "gethostname",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "telescreen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lexopt",
  "tempfile",

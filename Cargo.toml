@@ -3,6 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
+version = "0.2.0" # one version for every tool
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/iamjuli3n-cmd/homelab"
