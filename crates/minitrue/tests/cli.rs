@@ -184,6 +184,38 @@ fn doubtful_film_is_filed_once_answered() {
 }
 
 #[test]
+fn title_can_be_written_by_hand() {
+    let _guard = lock();
+    let mut setup = doubtful();
+    let chat = json!({ "id": 42 });
+    let write_then_type = json!([
+        { "update_id": 1, "callback_query": { "id": "a", "data": "0:write",
+            "message": { "message_id": 7, "chat": chat } } },
+        { "update_id": 2, "message": { "message_id": 9, "chat": chat, "text": "Matrix 1999",
+            "reply_to_message": { "message_id": 8 } } },
+    ]);
+    updates(&mut setup, write_then_type);
+    // The most recent mock that matches wins over the ones of doubtful().
+    let field = setup
+        .server
+        .mock("POST", "/botbot-secret/sendMessage")
+        .match_body(Matcher::Regex("force_reply".to_owned()))
+        .with_body(json!({ "ok": true, "result": { "message_id": 8 } }).to_string())
+        .create();
+    let closed = setup
+        .server
+        .mock("POST", "/botbot-secret/editMessageText")
+        .match_body(Matcher::Regex("C'est noté : Matrix \\(1999\\)".to_owned()))
+        .with_body("{}")
+        .create();
+    let output = setup.command().arg("--apply").output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    field.assert();
+    closed.assert();
+    assert!(setup.filed().exists());
+}
+
+#[test]
 fn no_wait_leaves_the_question_open() {
     let _guard = lock();
     let mut setup = doubtful();

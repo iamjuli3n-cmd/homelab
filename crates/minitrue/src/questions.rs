@@ -897,7 +897,8 @@ mod tests {
 
     #[test]
     fn old_position_is_forgotten() {
-        for (age, expected) in [(POSITION_LIFETIME - 1, 12), (POSITION_LIFETIME, 0)] {
+        // Two days, in seconds.
+        for (age, expected) in [(172_799, 12), (172_800, 0)] {
             let media = Media::new(&["films/matrix.mkv"]);
             let state = State {
                 offset: 12,
