@@ -2,11 +2,12 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread::sleep;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use minitrue::{Importer, Messenger, Problems, TmdbClient};
-use notif::{Notification, TelegramClient};
+use notif::{Answer, Choice, Notification, TelegramClient};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -40,6 +41,9 @@ struct ImportArgs {
     /// Really move the files and send the messages
     #[arg(long)]
     apply: bool,
+    /// Do one pass and exit, even if questions are waiting for an answer
+    #[arg(long, requires = "apply")]
+    no_wait: bool,
     /// Address of TMDB, for the tests
     #[arg(long, value_name = "URL", hide = true, default_value = minitrue::DEFAULT_API_BASE)]
     tmdb_api: String,
@@ -67,6 +71,22 @@ impl Messenger for Telegram {
     fn send(&self, notification: &Notification) -> Result<(), notif::Error> {
         self.client.send(notification, &self.hostname)
     }
+
+    fn ask(&self, notification: &Notification, choices: &[Choice]) -> Result<i64, notif::Error> {
+        self.client.ask(notification, &self.hostname, choices)
+    }
+
+    fn ask_text(&self, notification: &Notification, example: &str) -> Result<i64, notif::Error> {
+        self.client.ask_text(notification, &self.hostname, example)
+    }
+
+    fn answers(&self, offset: i64, wait: Duration) -> Result<(i64, Vec<Answer>), notif::Error> {
+        self.client.answers(offset, wait)
+    }
+
+    fn close(&self, message_id: i64, text: &str) -> Result<(), notif::Error> {
+        self.client.close(message_id, text)
+    }
 }
 
 fn main() -> ExitCode {
@@ -90,32 +110,55 @@ fn import(args: &ImportArgs) -> Result<bool, CliError> {
         catalogue: &catalogue,
     };
 
-    let problems = if args.apply {
-        // Before any move: a missing setting must not be discovered halfway.
-        let telegram = Telegram {
-            client: TelegramClient::from_env()?.with_api_base(&args.telegram_api),
-            hostname: gethostname::gethostname().to_string_lossy().into_owned(),
-        };
-        importer.run(&telegram, now())?
-    } else {
+    if !args.apply {
         let (lines, problems) = importer.preview()?;
         for line in lines {
             println!("{line}");
         }
-        problems
+        eprint!("{}", describe(&problems));
+        return Ok(problems.failures.is_empty());
+    }
+
+    // Before any move: a missing setting must not be discovered halfway.
+    let telegram = Telegram {
+        client: TelegramClient::from_env()?.with_api_base(&args.telegram_api),
+        hostname: gethostname::gethostname().to_string_lossy().into_owned(),
     };
-    print(&problems);
-    Ok(problems.failures.is_empty())
+    if args.no_wait {
+        eprint!(
+            "{}",
+            describe(&importer.read_answers(&telegram, now(), Duration::ZERO)?)
+        );
+        let problems = importer.run(&telegram, now())?;
+        eprint!("{}", describe(&problems));
+        return Ok(problems.failures.is_empty());
+    }
+
+    // The same problem comes back every minute while a question is waiting: written once.
+    let mut last = String::new();
+    let mut report = |problems: &Problems| {
+        let text = describe(problems);
+        if text != last {
+            eprint!("{text}");
+            last = text;
+        }
+    };
+    Ok(importer.serve(&telegram, &now, &sleep, &mut report)?)
 }
 
-/// stderr: systemd keeps it in the journal.
-fn print(problems: &Problems) {
+/// One line per problem. Goes to stderr: systemd keeps it in the journal.
+fn describe(problems: &Problems) -> String {
+    let mut text = String::new();
     for (path, err) in &problems.failures {
-        eprintln!("error: {}: {}", path.display(), report(err));
+        text.push_str(&format!("error: {}: {}\n", path.display(), report(err)));
     }
     for err in &problems.unsent {
-        eprintln!("warning: message not sent: {}", report(err));
+        text.push_str(&format!("warning: message not sent: {}\n", report(err)));
     }
+    if let Some(err) = &problems.unread {
+        text.push_str(&format!("warning: answers not read: {}\n", report(err)));
+    }
+    text
 }
 
 fn now() -> u64 {
@@ -157,6 +200,30 @@ mod tests {
         assert_eq!(args.media, Path::new("/srv/media"));
         assert_eq!(args.state, Path::new("/var/lib/minitrue/state.json"));
         assert!(!args.apply);
+        assert!(!args.no_wait);
+    }
+
+    #[test]
+    fn no_wait_needs_apply() {
+        assert!(Cli::try_parse_from(["minitrue", "import", "--no-wait"]).is_err());
+        assert!(Cli::try_parse_from(["minitrue", "import", "--no-wait", "--apply"]).is_ok());
+    }
+
+    #[test]
+    fn describe_gives_one_line_per_problem() {
+        let failure = minitrue::Error::ReadFolder(std::io::Error::other("inner"));
+        let problems = Problems {
+            failures: vec![("a".into(), failure)],
+            unsent: vec![notif::Error::InvalidAnswer],
+            unread: Some(notif::Error::InvalidAnswer),
+        };
+        assert_eq!(
+            describe(&problems),
+            "error: a: could not read the folder: inner\n\
+             warning: message not sent: telegram sent an unexpected answer\n\
+             warning: answers not read: telegram sent an unexpected answer\n"
+        );
+        assert_eq!(describe(&Problems::default()), "");
     }
 
     #[test]

@@ -7,7 +7,10 @@ mod inbox;
 mod layout;
 mod mover;
 mod name;
+mod questions;
 mod state;
+#[cfg(test)]
+mod testing;
 mod tmdb;
 
 pub use decide::{Decision, decide};
