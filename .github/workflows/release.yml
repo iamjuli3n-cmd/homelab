@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  # Dry run: build and check the binary without publishing, so a broken build is found before tagging.
+  # Dry run: build and check the binaries without publishing, so a broken build is found before tagging.
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -16,14 +16,28 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-unknown-linux-musl
+  # Every released tool: add a new one here.
+  TOOLS: notif smart-scan
   # On a pull request, ref_name looks like "18/merge", which is not a valid file name.
-  ASSET: notif-${{ github.ref_type == 'tag' && github.ref_name || 'dry-run' }}-x86_64-linux
+  LABEL: ${{ github.ref_type == 'tag' && github.ref_name || 'dry-run' }}
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Read the version of the workspace
+        run: |
+          # All the crates share one version: more than one line here is a mistake.
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '[.packages[].version] | unique | .[]')
+          echo "version: $version"
+          test "$(echo "$version" | wc -l)" -eq 1
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Check that the tag is the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$VERSION"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -33,27 +47,41 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Build
-        run: cargo build --release --locked -p notif --target "$TARGET"
-
-      - name: Prepare the binary and its checksum
         run: |
-          cp "target/$TARGET/release/notif" "$ASSET"
-          sha256sum "$ASSET" > "$ASSET.sha256"
+          for tool in $TOOLS; do
+            cargo build --release --locked -p "$tool" --target "$TARGET"
+          done
 
-      - name: Check the binary
+      - name: Prepare the binaries and their checksums
         run: |
-          file "$ASSET"
-          # Rust may produce a static-pie binary: also static, but named differently by `file`.
-          file "$ASSET" | grep -E 'statically linked|static-pie linked'
-          "./$ASSET" --help
-          sha256sum -c "$ASSET.sha256"
+          mkdir dist
+          for tool in $TOOLS; do
+            cp "target/$TARGET/release/$tool" "dist/$tool-$LABEL-x86_64-linux"
+          done
+          cd dist
+          for asset in *; do
+            sha256sum "$asset" > "$asset.sha256"
+          done
 
-      - name: Share the dry-run binary for a manual test
+      - name: Check the binaries
+        working-directory: dist
+        run: |
+          for tool in $TOOLS; do
+            asset="$tool-$LABEL-x86_64-linux"
+            echo "== $asset"
+            # Rust may produce a static-pie binary: also static, but named differently by `file`.
+            file "$asset" | grep -E 'statically linked|static-pie linked'
+            "./$asset" --help
+            test "$("./$asset" --version)" = "$tool $VERSION"
+            sha256sum -c "$asset.sha256"
+          done
+
+      - name: Share the dry-run binaries for a manual test
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
-          name: notif-dry-run
-          path: notif-dry-run-x86_64-linux*
+          name: dry-run-binaries
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -61,4 +89,4 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md"
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md"
