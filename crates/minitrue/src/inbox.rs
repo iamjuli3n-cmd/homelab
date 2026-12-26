@@ -3,7 +3,8 @@ use std::{fs, io};
 
 use crate::Kind;
 
-const VIDEOS: &[&str] = &["mkv", "mp4", "m4v", "avi", "ts", "mov", "webm"];
+/// Extensions of the videos.
+pub(crate) const VIDEOS: &[&str] = &["mkv", "mp4", "m4v", "avi", "ts", "mov", "webm"];
 const SUBTITLES: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "idx"];
 /// Harmless files that often come with a video.
 const IGNORED: &[&str] = &["nfo", "txt", "jpg", "jpeg", "png"];
@@ -39,6 +40,32 @@ pub enum Refusal {
     TooDeep,
     /// A name is not valid text, or contains control characters.
     InvalidName,
+    /// The episodes do not all belong to the same series.
+    SeveralSeries,
+    /// A video has no season and episode number.
+    NoEpisode,
+    /// The library already has this film or this episode.
+    AlreadyInLibrary,
+}
+
+impl Refusal {
+    /// Explanation for the user, in French.
+    pub fn reason(&self) -> String {
+        let reason = match self {
+            Self::Link => "contient un lien symbolique",
+            Self::ForbiddenFile(name) => {
+                return format!("contient un fichier non autorisé : {name}");
+            }
+            Self::NoVideo => "aucune vidéo trouvée",
+            Self::SeveralFilms => "contient plusieurs films",
+            Self::TooDeep => "contient trop de dossiers imbriqués",
+            Self::InvalidName => "contient un nom de fichier invalide",
+            Self::SeveralSeries => "contient plusieurs séries",
+            Self::NoEpisode => "numéro de saison ou d'épisode introuvable",
+            Self::AlreadyInLibrary => "déjà dans la bibliothèque",
+        };
+        reason.to_owned()
+    }
 }
 
 /// Why the inspection of an item stopped.
