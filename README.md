@@ -62,7 +62,7 @@ telescreen --allow-shutdown    # also power off when a temperature is critical
 - **The shutdown is off by default.** A server that powered itself off must be turned on again by hand.
 - Messages leave through `notif` (`--notif` to change its path), with the same two variables.
 - Disk temperatures need the `drivetemp` kernel module: `sudo modprobe drivetemp`.
-- It never opens the network itself and has a single small dependency: under 1 MB on disk and 2 MB in memory, checked at every release.
+- It never opens the network itself and has a single small dependency: 480 kB on disk and 500 kB in memory, checked at every release.
 
 ## Development
 
