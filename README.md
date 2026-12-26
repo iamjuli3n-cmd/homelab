@@ -12,7 +12,7 @@ they protect the data, watch the machine and automate the chores.
 | [`notif`](crates/notif) | Send alerts to Telegram, from Rust code or from shell scripts | ✅ released (since [v0.1.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.1.0)) |
 | [`smart-scan`](crates/smart-scan) | Warn when a disk starts to fail, from its SMART data | ✅ released (since [v0.2.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.2.0)) |
 | [`telescreen`](crates/telescreen) | Watch temperatures and memory all day, and shut down before overheating damages the hardware | ✅ released (since [v0.3.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.3.0)) |
-| [`minitrue`](crates/minitrue) | File films and series under names Jellyfin recognises | 🚧 in progress (v0.4.0) |
+| [`minitrue`](crates/minitrue) | File films and series under names Jellyfin recognises | ✅ released (since [v0.4.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.4.0)) |
 
 More tools (backup, duplicate finder…) will join the
 workspace and reuse `notif` to report problems.
@@ -63,6 +63,34 @@ telescreen --allow-shutdown    # also power off when a temperature is critical
 - Messages leave through `notif` (`--notif` to change its path), with the same two variables.
 - Disk temperatures need the `drivetemp` kernel module: `sudo modprobe drivetemp`.
 - It never opens the network itself and has a single small dependency: 480 kB on disk and 500 kB in memory, checked at every release.
+
+## minitrue
+
+Files finished downloads into a library that Jellyfin understands, with the French titles of [TMDB](https://www.themoviedb.org).
+
+```
+/srv/media
+├── import
+│   ├── ready/films, ready/series    put the finished files here
+│   ├── pending                      waiting for your answer on Telegram
+│   └── rejected                     duplicates and unusable files
+└── library
+    ├── films/Matrix (1999) [tmdbid-603]/Matrix (1999) [tmdbid-603].mkv
+    └── series/Dark (2017) [tmdbid-70523]/Season 01/Dark S01E01.mkv
+```
+
+```sh
+minitrue import            # shows what would be done, changes nothing
+minitrue import --apply    # moves the files, asks about the doubtful titles and waits for the answers
+minitrue import --apply --no-wait    # single pass: the answers are read by the next run
+```
+
+- When a title is doubtful, a Telegram message offers the likely ones. Press a button, or `✏️ Écrire le titre` to type it.
+  One answer is enough for a whole series.
+- Subtitles follow their video. Nothing is ever overwritten.
+- Needs the variables `TMDB_TOKEN` (the free "API Read Access Token" of a TMDB account), `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+- `--media` changes the folder, `--state` the file that remembers the questions (`/var/lib/minitrue/state.json`).
+- Known limits: episodes numbered without a season are refused, and only one program at a time can read the answers of a bot.
 
 ## Development
 
