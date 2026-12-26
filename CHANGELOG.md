@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- `telescreen`: new tool that watches the temperatures of the processor and of the disks, and the memory, all day long.
+  - Warns on Telegram when a value stays too high, when it is back to normal, and when a sensor stops answering.
+  - `--allow-shutdown` powers the server off when a temperature becomes dangerous for the hardware. Off by default.
+  - `--status` prints the current values, `--dry-run` prints the messages instead of sending them.
+
+### Changed
+
+- Every binary is much smaller: the release build now optimises for size.
+
 ## [0.2.0] - 2026-12-26
 
 From this release on, one version number covers all the tools.
@@ -29,5 +42,6 @@ From this release on, one version number covers all the tools.
 - `notif send` command, which exits with a non-zero code when the message could not be sent.
 - Message read from standard input when it is not given as an argument.
 
+[0.3.0]: https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.3.0
 [0.2.0]: https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.2.0
 [0.1.0]: https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.1.0

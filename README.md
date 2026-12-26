@@ -11,7 +11,7 @@ they protect the data, watch the machine and automate the chores.
 |-------|---------|--------|
 | [`notif`](crates/notif) | Send alerts to Telegram, from Rust code or from shell scripts | ✅ released (since [v0.1.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.1.0)) |
 | [`smart-scan`](crates/smart-scan) | Warn when a disk starts to fail, from its SMART data | ✅ released (since [v0.2.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.2.0)) |
-| [`telescreen`](crates/telescreen) | Watch temperatures and memory all day, and shut down before overheating damages the hardware | 🚧 in progress (v0.3.0) |
+| [`telescreen`](crates/telescreen) | Watch temperatures and memory all day, and shut down before overheating damages the hardware | ✅ released (since [v0.3.0](https://github.com/iamjuli3n-cmd/homelab/releases/tag/v0.3.0)) |
 | [`minitrue`](crates/minitrue) | File films and series under names Jellyfin recognises | 🚧 in progress (v0.4.0) |
 
 More tools (backup, duplicate finder…) will join the
@@ -42,6 +42,27 @@ smart-scan recap    # once a week: one line per disk, silent when all is well
 - `--dry-run` prints the messages without sending them and needs no variable: a good first try.
 - The previous values are kept in `/var/lib/smart-scan/state.json` (`--state` to change it).
   When a disk is removed for good, delete its entry there: otherwise the recap keeps listing it as missing.
+
+## telescreen
+
+Runs all day and measures once a minute, or every 10 seconds when a value gets close to a limit.
+
+| Value | Warning | Critical |
+|-------|---------|----------|
+| Processor | above 85 °C for 1 minute | 95 °C for 1 minute |
+| Disk | above 55 °C | 60 °C for 5 minutes |
+| Memory | above 90 % for 5 minutes | never: a full memory damages nothing |
+
+```sh
+telescreen --status            # current values
+telescreen                     # watch and warn
+telescreen --allow-shutdown    # also power off when a temperature is critical
+```
+
+- **The shutdown is off by default.** A server that powered itself off must be turned on again by hand.
+- Messages leave through `notif` (`--notif` to change its path), with the same two variables.
+- Disk temperatures need the `drivetemp` kernel module: `sudo modprobe drivetemp`.
+- It never opens the network itself and has a single small dependency: under 1 MB on disk and 2 MB in memory, checked at every release.
 
 ## Development
 
