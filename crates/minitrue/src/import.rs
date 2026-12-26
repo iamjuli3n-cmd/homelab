@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use notif::{Notification, Priority};
+use notif::{Answer, Choice, Notification, Priority};
 
 use crate::inbox::VIDEOS;
 use crate::mover::{free_path, is_free, move_file, place, set_aside};
@@ -24,10 +25,19 @@ impl Catalogue for TmdbClient {
     }
 }
 
-/// Where messages go. A trait, so that the tests can replace Telegram.
+/// The conversation with the user. A trait, so that the tests can replace Telegram.
+/// Every method does the same as the one of `notif::TelegramClient`.
 pub trait Messenger {
     /// Sends one message.
     fn send(&self, notification: &Notification) -> Result<(), notif::Error>;
+    /// Sends a question with buttons. Returns its id.
+    fn ask(&self, notification: &Notification, choices: &[Choice]) -> Result<i64, notif::Error>;
+    /// Sends a question with a text field. Returns its id.
+    fn ask_text(&self, notification: &Notification, example: &str) -> Result<i64, notif::Error>;
+    /// Waits for answers. Returns the next offset with them.
+    fn answers(&self, offset: i64, wait: Duration) -> Result<(i64, Vec<Answer>), notif::Error>;
+    /// Replaces the text of a question and removes its buttons.
+    fn close(&self, message_id: i64, text: &str) -> Result<(), notif::Error>;
 }
 
 /// Files the items of `<media>/import/ready` into `<media>/library`.
@@ -47,6 +57,15 @@ pub struct Problems {
     pub failures: Vec<(PathBuf, Error)>,
     /// Messages that could not be sent. The files themselves are filed.
     pub unsent: Vec<notif::Error>,
+    /// The answers could not be read.
+    pub unread: Option<notif::Error>,
+}
+
+impl Problems {
+    /// Remembers that a message could not be sent.
+    pub(crate) fn note<T>(&mut self, result: Result<T, notif::Error>) -> Option<T> {
+        result.map_err(|err| self.unsent.push(err)).ok()
+    }
 }
 
 /// What to do with an item.
@@ -61,7 +80,7 @@ enum Plan {
 }
 
 /// Every move needed to file an item.
-struct Filing {
+pub(crate) struct Filing {
     title: Candidate,
     videos: Vec<VideoMove>,
     /// Videos already in the library.
@@ -120,9 +139,9 @@ impl Importer<'_> {
     /// moving files without remembering it would lose track of them.
     pub fn run(&self, messenger: &dyn Messenger, now: u64) -> Result<Problems, Error> {
         let mut state = State::load(self.state)?;
-        self.forget_missing(&mut state)?;
-
         let mut problems = Problems::default();
+        self.forget_missing(&mut state, messenger, &mut problems)?;
+
         for item in self.items(&mut problems) {
             let path = match &item {
                 Ok(item) => item.path.clone(),
@@ -143,8 +162,10 @@ impl Importer<'_> {
                         name,
                         candidates,
                         message_id: None,
+                        prompt_id: None,
                     };
-                    self.wait(&path, pending, &mut state, &mut problems)?
+                    self.wait(&path, pending, &mut state, &mut problems)?;
+                    Vec::new() // the question itself is sent below
                 }
                 Ok(Plan::Refuse(refusal)) => self.refuse(&path, &refusal, &mut problems),
                 Err(err) => {
@@ -154,11 +175,10 @@ impl Importer<'_> {
             };
             // After the moves and the state: a lost message never undoes anything.
             for message in messages {
-                if let Err(err) = messenger.send(&message) {
-                    problems.unsent.push(err);
-                }
+                problems.note(messenger.send(&message));
             }
         }
+        self.ask_questions(&mut state, messenger, now, &mut problems)?;
         Ok(problems)
     }
 
@@ -181,16 +201,32 @@ impl Importer<'_> {
 
     /// The state is saved just before an item moves to `pending`: after a power cut between the
     /// two, the item is still in `ready` and will be handled again.
-    fn forget_missing(&self, state: &mut State) -> Result<(), Error> {
+    fn forget_missing(
+        &self,
+        state: &mut State,
+        messenger: &dyn Messenger,
+        problems: &mut Problems,
+    ) -> Result<(), Error> {
         // No folder at all: the disk may not be mounted, so nothing is forgotten.
         if !self.import("pending").is_dir() {
             return Ok(());
         }
-        let before = state.pending.len();
-        state
+        let missing: Vec<u32> = state
             .pending
-            .retain(|_, pending| fs::symlink_metadata(&pending.path).is_ok());
-        if state.pending.len() != before {
+            .iter()
+            .filter(|(_, pending)| fs::symlink_metadata(&pending.path).is_err())
+            .map(|(question, _)| *question)
+            .collect();
+        for question in &missing {
+            if let Some(pending) = state.pending.remove(question)
+                && let Some(message) = pending.message_id
+            {
+                let name = shown_name(&pending.path);
+                let text = format!("{name} : fichier retiré, question annulée");
+                problems.note(messenger.close(message, &text));
+            }
+        }
+        if !missing.is_empty() {
             state.save(self.state)?;
         }
         Ok(())
@@ -223,7 +259,10 @@ impl Importer<'_> {
             ),
         };
         match decision {
-            Decision::Certain(title) => self.filing(&item, title),
+            Decision::Certain(title) => Ok(match self.filing(&item, title)? {
+                Ok(filing) => Plan::File(filing),
+                Err(refusal) => Plan::Refuse(refusal),
+            }),
             Decision::Ask(candidates) => Ok(Plan::Ask {
                 kind: item.kind,
                 name,
@@ -233,7 +272,11 @@ impl Importer<'_> {
     }
 
     /// Computes the destination of every file of the item.
-    fn filing(&self, item: &Item, title: Candidate) -> Result<Plan, Error> {
+    pub(crate) fn filing(
+        &self,
+        item: &Item,
+        title: Candidate,
+    ) -> Result<Result<Filing, Refusal>, Error> {
         let library = self.media.join("library");
         let mut videos = Vec::new();
         let mut taken = Vec::new();
@@ -247,7 +290,7 @@ impl Importer<'_> {
                     episode_path(&title, episodes, &extension(from)),
                     Some(episodes),
                 ),
-                (Kind::Series, None) => return Ok(Plan::Refuse(Refusal::NoEpisode)),
+                (Kind::Series, None) => return Ok(Err(Refusal::NoEpisode)),
             };
             let to = library.join(to);
 
@@ -288,9 +331,9 @@ impl Importer<'_> {
             });
         }
         if videos.is_empty() {
-            return Ok(Plan::Refuse(Refusal::AlreadyInLibrary));
+            return Ok(Err(Refusal::AlreadyInLibrary));
         }
-        Ok(Plan::File(Filing {
+        Ok(Ok(Filing {
             title,
             videos,
             taken,
@@ -298,7 +341,7 @@ impl Importer<'_> {
     }
 
     /// Moves the files of an item to the library, then puts aside what remains of its folder.
-    fn file(
+    pub(crate) fn file(
         &self,
         item: &Path,
         filing: Filing,
@@ -357,12 +400,12 @@ impl Importer<'_> {
         mut pending: Pending,
         state: &mut State,
         problems: &mut Problems,
-    ) -> Result<Vec<Notification>, Error> {
+    ) -> Result<(), Error> {
         let path = match free_path(item, &self.import("pending")) {
             Ok(path) => path,
             Err(err) => {
                 problems.failures.push((item.to_owned(), err));
-                return Ok(Vec::new());
+                return Ok(());
             }
         };
         pending.path = path.clone();
@@ -378,15 +421,17 @@ impl Importer<'_> {
             problems.failures.push((item.to_owned(), err));
             state.pending.remove(&question);
             state.save(self.state)?;
-            return Ok(Vec::new());
+            return Ok(());
         }
-        Ok(vec![
-            Notification::new("Titre à confirmer", shown_name(item))
-                .with_priority(Priority::Warning),
-        ])
+        Ok(())
     }
 
-    fn refuse(&self, item: &Path, refusal: &Refusal, problems: &mut Problems) -> Vec<Notification> {
+    pub(crate) fn refuse(
+        &self,
+        item: &Path,
+        refusal: &Refusal,
+        problems: &mut Problems,
+    ) -> Vec<Notification> {
         match set_aside(item, &self.import("rejected")) {
             Ok(_) => vec![refused(item, refusal)],
             Err(err) => {
@@ -454,7 +499,7 @@ fn series_name(item: &Item) -> Result<ParsedName, Refusal> {
 }
 
 /// The year is part of the key: two versions of a series can share their title.
-fn series_key(name: &ParsedName) -> String {
+pub(crate) fn series_key(name: &ParsedName) -> String {
     match name.year {
         Some(year) => format!("{} {year}", normalise(&name.title)),
         None => normalise(&name.title),
@@ -477,7 +522,7 @@ fn refused(path: &Path, refusal: &Refusal) -> Notification {
     Notification::new("Fichier refusé", text).with_priority(Priority::Warning)
 }
 
-fn with_year(title: &Candidate) -> String {
+pub(crate) fn with_year(title: &Candidate) -> String {
     match title.year {
         Some(year) => format!("{} ({year})", title.title),
         None => title.title.clone(),
@@ -485,7 +530,7 @@ fn with_year(title: &Candidate) -> String {
 }
 
 /// Last part of the path. Refused names may contain anything: control characters are replaced.
-fn shown_name(path: &Path) -> String {
+pub(crate) fn shown_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -504,172 +549,8 @@ fn extension(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
-
-    use tempfile::TempDir;
-
     use super::*;
-
-    const NOW: u64 = 1_700_000_000;
-    const MATRIX: &str = "library/films/Matrix (1999) [tmdbid-603]/Matrix (1999) [tmdbid-603]";
-    const DARK: &str = "library/series/Dark (2017) [tmdbid-70523]/Season 01/Dark";
-
-    fn candidate(id: u64, title: &str, year: u16) -> Candidate {
-        Candidate {
-            id,
-            title: title.to_owned(),
-            original_title: title.to_owned(),
-            year: Some(year),
-        }
-    }
-
-    /// Finds the titles that start with the searched text; fails for "panne".
-    struct FakeCatalogue {
-        searches: RefCell<Vec<String>>,
-    }
-
-    impl Catalogue for FakeCatalogue {
-        fn search(
-            &self,
-            _kind: Kind,
-            title: &str,
-            _year: Option<u16>,
-        ) -> Result<Vec<Candidate>, Error> {
-            let title = normalise(title);
-            self.searches.borrow_mut().push(title.clone());
-            if title == "panne" {
-                return Err(Error::Rejected {
-                    status: 500,
-                    message: "oops".to_owned(),
-                });
-            }
-            let known = [
-                candidate(603, "Matrix", 1999),
-                candidate(604, "Matrix Reloaded", 2003),
-                candidate(70523, "Dark", 2017),
-            ];
-            Ok(known
-                .into_iter()
-                .filter(|known| normalise(&known.title).starts_with(&title))
-                .collect())
-        }
-    }
-
-    #[derive(Default)]
-    struct FakeMessenger {
-        sent: RefCell<Vec<Notification>>,
-        broken: Cell<bool>,
-    }
-
-    impl Messenger for FakeMessenger {
-        fn send(&self, notification: &Notification) -> Result<(), notif::Error> {
-            if self.broken.get() {
-                return Err(notif::Error::MissingSetting("TEST"));
-            }
-            self.sent.borrow_mut().push(notification.clone());
-            Ok(())
-        }
-    }
-
-    /// A temporary media folder, with everything needed to run an import.
-    struct Media {
-        dir: TempDir,
-        catalogue: FakeCatalogue,
-        messenger: FakeMessenger,
-    }
-
-    impl Media {
-        /// The content of each file is its own name, to recognise it after a move.
-        fn new(ready: &[&str]) -> Self {
-            let media = Self {
-                dir: tempfile::tempdir().unwrap(),
-                catalogue: FakeCatalogue {
-                    searches: RefCell::default(),
-                },
-                messenger: FakeMessenger::default(),
-            };
-            for folder in ["films", "series"] {
-                fs::create_dir_all(media.path("import/ready").join(folder)).unwrap();
-            }
-            for file in ready {
-                media.write(&format!("import/ready/{file}"));
-            }
-            media
-        }
-
-        fn path(&self, relative: &str) -> PathBuf {
-            self.dir.path().join(relative)
-        }
-
-        fn write(&self, relative: &str) {
-            let path = self.path(relative);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, path.file_name().unwrap().to_str().unwrap()).unwrap();
-        }
-
-        fn import<T>(&self, work: impl FnOnce(&Importer) -> Result<T, Error>) -> Result<T, Error> {
-            work(&Importer {
-                media: self.dir.path(),
-                state: &self.path("state.json"),
-                catalogue: &self.catalogue,
-            })
-        }
-
-        fn run(&self) -> Problems {
-            self.import(|importer| importer.run(&self.messenger, NOW))
-                .unwrap()
-        }
-
-        fn preview(&self) -> (Vec<String>, Problems) {
-            self.import(|importer| importer.preview()).unwrap()
-        }
-
-        /// Runs without any problem.
-        #[track_caller]
-        fn run_ok(&self) {
-            let problems = self.run();
-            assert!(problems.failures.is_empty(), "{problems:?}");
-            assert!(problems.unsent.is_empty(), "{problems:?}");
-        }
-
-        fn state(&self) -> State {
-            State::load(&self.path("state.json")).unwrap()
-        }
-
-        /// Every file of the media folder, except the state, sorted.
-        fn files(&self) -> Vec<String> {
-            fn walk(folder: &Path, root: &Path, found: &mut Vec<String>) {
-                for entry in fs::read_dir(folder).unwrap() {
-                    let path = entry.unwrap().path();
-                    if path.is_dir() {
-                        walk(&path, root, found);
-                    } else if !path.ends_with("state.json") {
-                        let path = path.strip_prefix(root).unwrap();
-                        found.push(path.to_str().unwrap().replace('\\', "/"));
-                    }
-                }
-            }
-            let mut found = Vec::new();
-            walk(self.dir.path(), self.dir.path(), &mut found);
-            found.sort();
-            found
-        }
-
-        fn read(&self, relative: &str) -> String {
-            fs::read_to_string(self.path(relative)).unwrap()
-        }
-
-        fn messages(&self) -> Vec<(Priority, String, String)> {
-            let sent = self.messenger.sent.borrow();
-            sent.iter()
-                .map(|n| (n.priority, n.title.clone(), n.message.clone()))
-                .collect()
-        }
-    }
-
-    fn message(priority: Priority, title: &str, text: &str) -> (Priority, String, String) {
-        (priority, title.to_owned(), text.to_owned())
-    }
+    use crate::testing::*;
 
     #[test]
     fn certain_film_with_its_subtitles() {
@@ -815,17 +696,11 @@ mod tests {
                     candidate(603, "Matrix", 1999),
                     candidate(604, "Matrix Reloaded", 2003)
                 ],
-                message_id: None,
+                message_id: Some(100),
+                prompt_id: None,
             }
         );
-        assert_eq!(
-            media.messages(),
-            [message(
-                Priority::Warning,
-                "Titre à confirmer",
-                "matrix.mkv"
-            )]
-        );
+        assert!(media.messages().is_empty()); // only the question
     }
 
     #[test]
@@ -1098,6 +973,13 @@ mod tests {
         fs::remove_file(media.path("import/pending/matrix.mkv")).unwrap();
         media.run_ok();
         assert!(media.state().pending.is_empty());
+        assert_eq!(
+            *media.messenger.closed.borrow(),
+            [(
+                100,
+                "matrix.mkv : fichier retiré, question annulée".to_owned()
+            )]
+        );
     }
 
     #[test]

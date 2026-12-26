@@ -15,6 +15,8 @@ pub struct State {
     pub next_question: u32,
     /// Position in the answers of Telegram.
     pub offset: i64,
+    /// When the last answer was received, in seconds since 1970.
+    pub offset_date: u64,
     /// Items waiting for an answer, by question number.
     pub pending: BTreeMap<u32, Pending>,
     /// Series already chosen by the user, by simplified title: asked once per series.
@@ -36,6 +38,8 @@ pub struct Pending {
     pub candidates: Vec<Candidate>,
     /// The question on Telegram, once sent.
     pub message_id: Option<i64>,
+    /// The message with a text field, when the user chose to write the title.
+    pub prompt_id: Option<i64>,
 }
 
 /// A video added to the library.
@@ -115,10 +119,12 @@ mod tests {
             name: parse_film("matrix"),
             candidates: vec![matrix.clone()],
             message_id: Some(7),
+            prompt_id: Some(8),
         };
         State {
             next_question: 4,
             offset: 12,
+            offset_date: 1_700_000_000,
             pending: BTreeMap::from([(3, pending)]),
             known_series: BTreeMap::from([("dark".to_owned(), matrix)]),
             imported: vec![Imported {

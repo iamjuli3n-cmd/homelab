@@ -142,6 +142,95 @@ fn tmdb_failure_exits_with_1_and_keeps_the_file() {
     assert!(setup.ready().exists());
 }
 
+/// The film gets a name that TMDB does not confirm, and Telegram accepts everything.
+fn doubtful() -> Setup {
+    let mut setup = Setup::new(200);
+    fs::rename(setup.ready(), setup.ready().with_file_name("other.mkv")).unwrap();
+    let answers = [
+        ("sendMessage", json!({ "message_id": 7 })),
+        ("answerCallbackQuery", json!(true)),
+        ("editMessageText", json!({})),
+    ];
+    for (method, result) in answers {
+        setup
+            .server
+            .mock("POST", format!("/botbot-secret/{method}").as_str())
+            .with_body(json!({ "ok": true, "result": result }).to_string())
+            .create();
+    }
+    setup
+}
+
+/// Telegram gives this list of updates at every call.
+fn updates(setup: &mut Setup, updates: Value) {
+    setup
+        .server
+        .mock("POST", "/botbot-secret/getUpdates")
+        .with_body(json!({ "ok": true, "result": updates }).to_string())
+        .create();
+}
+
+#[test]
+fn doubtful_film_is_filed_once_answered() {
+    let _guard = lock();
+    let mut setup = doubtful();
+    let press = json!([{ "update_id": 1, "callback_query": { "id": "a", "data": "0:0",
+        "message": { "message_id": 7, "chat": { "id": 42 } } } }]);
+    updates(&mut setup, press);
+    let output = setup.command().arg("--apply").output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    assert!(setup.filed().exists());
+}
+
+#[test]
+fn title_can_be_written_by_hand() {
+    let _guard = lock();
+    let mut setup = doubtful();
+    let chat = json!({ "id": 42 });
+    let write_then_type = json!([
+        { "update_id": 1, "callback_query": { "id": "a", "data": "0:write",
+            "message": { "message_id": 7, "chat": chat } } },
+        { "update_id": 2, "message": { "message_id": 9, "chat": chat, "text": "Matrix 1999",
+            "reply_to_message": { "message_id": 8 } } },
+    ]);
+    updates(&mut setup, write_then_type);
+    // The most recent mock that matches wins over the ones of doubtful().
+    let field = setup
+        .server
+        .mock("POST", "/botbot-secret/sendMessage")
+        .match_body(Matcher::Regex("force_reply".to_owned()))
+        .with_body(json!({ "ok": true, "result": { "message_id": 8 } }).to_string())
+        .create();
+    let closed = setup
+        .server
+        .mock("POST", "/botbot-secret/editMessageText")
+        .match_body(Matcher::Regex("C'est noté : Matrix \\(1999\\)".to_owned()))
+        .with_body("{}")
+        .create();
+    let output = setup.command().arg("--apply").output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    field.assert();
+    closed.assert();
+    assert!(setup.filed().exists());
+}
+
+#[test]
+fn no_wait_leaves_the_question_open() {
+    let _guard = lock();
+    let mut setup = doubtful();
+    updates(&mut setup, json!([]));
+    let output = setup
+        .command()
+        .args(["--apply", "--no-wait"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(setup.dir.path().join("import/pending/other.mkv").exists());
+    let state: Value = serde_json::from_str(&fs::read_to_string(setup.state()).unwrap()).unwrap();
+    assert_eq!(state["pending"]["0"]["message_id"], 7);
+}
+
 #[test]
 fn missing_settings_are_named_before_any_move() {
     let _guard = lock();

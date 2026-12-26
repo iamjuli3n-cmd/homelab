@@ -92,13 +92,19 @@ impl From<io::Error> for Stop {
 pub fn list(folder: &Path, kind: Kind) -> io::Result<Vec<Result<Item, (PathBuf, Refusal)>>> {
     let mut items = Vec::new();
     for path in children(folder)? {
-        match inspect_item(&path, kind) {
-            Ok(item) => items.push(Ok(item)),
-            Err(Stop::Refused(refusal)) => items.push(Err((path, refusal))),
-            Err(Stop::Disk(err)) => return Err(err),
-        }
+        let item = inspect_path(&path, kind)?;
+        items.push(item.map_err(|refusal| (path, refusal)));
     }
     Ok(items)
+}
+
+/// Looks at a single item.
+pub(crate) fn inspect_path(path: &Path, kind: Kind) -> io::Result<Result<Item, Refusal>> {
+    match inspect_item(path, kind) {
+        Ok(item) => Ok(Ok(item)),
+        Err(Stop::Refused(refusal)) => Ok(Err(refusal)),
+        Err(Stop::Disk(err)) => Err(err),
+    }
 }
 
 fn inspect_item(path: &Path, kind: Kind) -> Result<Item, Stop> {
