@@ -17,7 +17,7 @@ env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-unknown-linux-musl
   # Every released tool: add a new one here.
-  TOOLS: notif smart-scan
+  TOOLS: notif smart-scan telescreen
   # On a pull request, ref_name looks like "18/merge", which is not a valid file name.
   LABEL: ${{ github.ref_type == 'tag' && github.ref_name || 'dry-run' }}
 
@@ -75,6 +75,33 @@ jobs:
             test "$("./$asset" --version)" = "$tool $VERSION"
             sha256sum -c "$asset.sha256"
           done
+
+      # It runs all day: its small footprint is a feature, so it is checked like one.
+      - name: Check the footprint of telescreen
+        working-directory: dist
+        run: |
+          asset="telescreen-$LABEL-x86_64-linux"
+          size=$(stat -c %s "$asset")
+
+          # A fake machine: the runner has no temperature sensor.
+          root=$(mktemp -d)
+          mkdir -p "$root"/sys/class/hwmon/hwmon{0,1} "$root/proc"
+          echo coretemp > "$root/sys/class/hwmon/hwmon0/name"
+          echo 45000 > "$root/sys/class/hwmon/hwmon0/temp1_input"
+          echo drivetemp > "$root/sys/class/hwmon/hwmon1/name"
+          echo 33000 > "$root/sys/class/hwmon/hwmon1/temp1_input"
+          cp /proc/meminfo "$root/proc/meminfo"
+
+          "./$asset" --dry-run --root "$root" &
+          pid=$!
+          sleep 5
+          # Fails here if the program stopped by itself.
+          memory=$(awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status")
+          kill "$pid"
+
+          echo "size: $size bytes, resident memory: $memory kB" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -lt 1000000
+          test "$memory" -lt 2000
 
       - name: Share the dry-run binaries for a manual test
         if: github.ref_type != 'tag'

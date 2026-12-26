@@ -3,7 +3,14 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0" # one version for every tool
+version = "0.3.0" # one version for every tool
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/iamjuli3n-cmd/homelab"
+
+[profile.release]
+opt-level = "s"     # small binaries: these tools wait for disks and networks, not for the processor
+lto = true          # removes unused code across crates
+codegen-units = 1
+panic = "abort"     # no unwinding code
+strip = true        # no debug symbols
