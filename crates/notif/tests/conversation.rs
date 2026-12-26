@@ -269,6 +269,47 @@ fn close_replaces_the_text_and_removes_the_buttons() {
     edited.assert();
 }
 
+/// Closes a question; Telegram refuses with this description.
+fn close_refused(description: &str) -> Result<(), Error> {
+    let mut server = Server::new();
+    server
+        .mock("POST", "/botTEST_TOKEN/editMessageText")
+        .with_status(400)
+        .with_body(json!({ "ok": false, "description": description }).to_string())
+        .create();
+    client(&server).close(7, "x")
+}
+
+#[test]
+fn closing_twice_is_harmless() {
+    let _guard = lock();
+    let same = "Bad Request: message is not modified: specified new message content is the same";
+    assert!(close_refused(same).is_ok());
+    let absent = close_refused("Bad Request: message to edit not found");
+    assert!(matches!(absent, Err(Error::Rejected { status: 400, .. })));
+}
+
+#[test]
+fn text_question_opens_the_reply_field() {
+    let _guard = lock();
+    let mut server = Server::new();
+    let expected = json!({
+        "chat_id": "42",
+        "text": "⚠️ [tower] Quel est ce film ?\n\nmatrix",
+        "disable_notification": false,
+        "reply_markup": { "force_reply": true, "input_field_placeholder": "Matrix 1999" },
+    });
+    let sent = mock(
+        &mut server,
+        "sendMessage",
+        Matcher::Json(expected),
+        &json!({ "message_id": 8 }),
+    );
+    let id = client(&server).ask_text(&question(), "tower", "Matrix 1999");
+    sent.assert();
+    assert_eq!(id.unwrap(), 8);
+}
+
 #[test]
 fn errors_never_leak_the_token() {
     let _guard = lock();
@@ -277,6 +318,7 @@ fn errors_never_leak_the_token() {
         .with_api_base("http://127.0.0.1:1");
     for err in [
         client.ask(&question(), "tower", &[]).unwrap_err(),
+        client.ask_text(&question(), "tower", "x").unwrap_err(),
         client.answers(0, Duration::ZERO).unwrap_err(),
         client.close(7, "x").unwrap_err(),
     ] {

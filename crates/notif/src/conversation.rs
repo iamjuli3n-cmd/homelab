@@ -55,14 +55,39 @@ impl TelegramClient {
             return Err(Error::InvalidChoice(choice.label.clone()));
         }
 
-        let mut body = self.request_body(notification, hostname);
         // A list of lines, each one a list of buttons.
         let lines: Vec<Value> = choices
             .iter()
             .map(|choice| json!([{ "text": choice.label, "callback_data": choice.data }]))
             .collect();
-        body["reply_markup"] = json!({ "inline_keyboard": lines });
+        self.send_with(notification, hostname, json!({ "inline_keyboard": lines }))
+    }
 
+    /// Sends the notification and opens the reply field on the phone, so that the user only has
+    /// to type. Returns the id of the message.
+    ///
+    /// `example`: shown in the empty field, 1 to 64 characters.
+    ///
+    /// Telegram does not allow editing such a message: it cannot be given to `close`.
+    pub fn ask_text(
+        &self,
+        notification: &Notification,
+        hostname: &str,
+        example: &str,
+    ) -> Result<i64, Error> {
+        let reply = json!({ "force_reply": true, "input_field_placeholder": example });
+        self.send_with(notification, hostname, reply)
+    }
+
+    /// Sends a message with something to answer. Returns its id.
+    fn send_with(
+        &self,
+        notification: &Notification,
+        hostname: &str,
+        reply_markup: Value,
+    ) -> Result<i64, Error> {
+        let mut body = self.request_body(notification, hostname);
+        body["reply_markup"] = reply_markup;
         self.call("sendMessage", &body, TIMEOUT)?["message_id"]
             .as_i64()
             .ok_or(Error::InvalidAnswer)
@@ -100,7 +125,8 @@ impl TelegramClient {
         Ok((next, answers))
     }
 
-    /// Replaces the text of a question and removes its buttons.
+    /// Replaces the text of a question and removes its buttons: this is how the user sees that
+    /// the answer was received. Closing twice with the same text does nothing.
     pub fn close(&self, message_id: i64, text: &str) -> Result<(), Error> {
         let body = json!({
             "chat_id": self.chat_id,
@@ -109,7 +135,15 @@ impl TelegramClient {
             // Explicit: Telegram does not document what happens to the buttons without it.
             "reply_markup": { "inline_keyboard": [] },
         });
-        self.post("editMessageText", &body, TIMEOUT).map(drop)
+        match self.post("editMessageText", &body, TIMEOUT) {
+            // A button pressed twice closes the question twice: the result is the expected one.
+            Err(Error::Rejected { description, .. })
+                if description.contains("message is not modified") =>
+            {
+                Ok(())
+            }
+            result => result.map(drop),
+        }
     }
 
     /// Reads a button press. `?` leaves with None as soon as a field is missing.
