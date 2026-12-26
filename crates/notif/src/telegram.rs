@@ -1,6 +1,7 @@
 use std::fmt;
 use std::time::Duration;
 
+use reqwest::blocking::Response;
 use serde_json::{Value, json};
 
 use crate::{Error, Notification, Priority};
@@ -14,7 +15,7 @@ pub const ENV_BOT_TOKEN: &str = "TELEGRAM_BOT_TOKEN";
 pub const ENV_CHAT_ID: &str = "TELEGRAM_CHAT_ID";
 
 // A dead network must not hang a cron job forever.
-const TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Sends notifications to one Telegram chat through a bot.
 // No #[derive(Debug)]: the derived version would print the token. See the manual impl below.
@@ -22,7 +23,7 @@ pub struct TelegramClient {
     http: reqwest::blocking::Client, // reused between sends (keeps the TLS connection pool)
     api_base: String,
     bot_token: String,
-    chat_id: String,
+    pub(crate) chat_id: String,
 }
 
 impl TelegramClient {
@@ -70,16 +71,28 @@ impl TelegramClient {
 
     /// Sends the notification, rendered with `Notification::render(hostname)`.
     pub fn send(&self, notification: &Notification, hostname: &str) -> Result<(), Error> {
+        let body = self.request_body(notification, hostname);
+        self.post("sendMessage", &body, TIMEOUT).map(drop) // the content of the answer is not needed
+    }
+
+    /// Calls a method of the API. Any status other than a success is an error.
+    pub(crate) fn post(
+        &self,
+        method: &str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<Response, Error> {
         let response = self
             .http
-            .post(self.send_message_url())
-            .json(&self.request_body(notification, hostname)) // serializes + sets content-type
+            .post(self.method_url(method))
+            .timeout(timeout)
+            .json(body) // serializes + sets content-type
             .send() // blocking: waits for the answer
             .map_err(|e| Error::Request(e.without_url()))?;
 
         let status = response.status();
         if status.is_success() {
-            return Ok(());
+            return Ok(response);
         }
 
         // Error body unreadable? Fall back to an empty description rather than failing twice.
@@ -90,11 +103,30 @@ impl TelegramClient {
         })
     }
 
-    fn send_message_url(&self) -> String {
-        format!("{}/bot{}/sendMessage", self.api_base, self.bot_token)
+    /// Same as `post`, and returns the `result` field of the answer.
+    pub(crate) fn call(
+        &self,
+        method: &str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<Value, Error> {
+        let answer = self
+            .post(method, body, timeout)?
+            .text()
+            .map_err(|e| Error::Request(e.without_url()))?;
+        let mut answer: Value = serde_json::from_str(&answer).map_err(|_| Error::InvalidAnswer)?;
+        // take() moves the value out instead of copying it.
+        answer
+            .get_mut("result")
+            .map(Value::take)
+            .ok_or(Error::InvalidAnswer)
     }
 
-    fn request_body(&self, notification: &Notification, hostname: &str) -> Value {
+    fn method_url(&self, method: &str) -> String {
+        format!("{}/bot{}/{method}", self.api_base, self.bot_token)
+    }
+
+    pub(crate) fn request_body(&self, notification: &Notification, hostname: &str) -> Value {
         json!({
             "chat_id": self.chat_id,
             "text": notification.render(hostname),
@@ -146,7 +178,7 @@ mod tests {
     #[test]
     fn builds_official_send_message_url() {
         assert_eq!(
-            client().send_message_url(),
+            client().method_url("sendMessage"),
             "https://api.telegram.org/botTOKEN/sendMessage"
         );
     }
@@ -155,7 +187,7 @@ mod tests {
     fn custom_api_base_drops_trailing_slash() {
         let client = client().with_api_base("http://localhost:1234/");
         assert_eq!(
-            client.send_message_url(),
+            client.method_url("sendMessage"),
             "http://localhost:1234/botTOKEN/sendMessage"
         );
     }
@@ -207,7 +239,7 @@ mod tests {
             TelegramClient::from_lookup(fake_env(&[(ENV_BOT_TOKEN, "T"), (ENV_CHAT_ID, "42")]))
                 .unwrap();
         assert_eq!(
-            client.send_message_url(),
+            client.method_url("sendMessage"),
             "https://api.telegram.org/botT/sendMessage"
         );
     }
@@ -220,7 +252,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(
-            client.send_message_url(),
+            client.method_url("sendMessage"),
             "https://api.telegram.org/botT/sendMessage"
         );
         assert!(format!("{client:?}").contains("chat_id: \"42\""));
