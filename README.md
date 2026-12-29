@@ -21,6 +21,44 @@ All the tools share one version number: each [release](https://github.com/iamjul
 
 The code and docs are in English; the alerts written by the tools are in French, for the people who receive them.
 
+## notif
+
+Sends an alert to Telegram, with its priority and the name of the machine. The other tools use it to send theirs.
+
+```sh
+notif send "Backup" "Finished in 12 minutes"
+notif send --priority critical "Disk sdb" "Failure announced"
+df -h / | notif send --priority warning "Disk space" -    # - reads the message from standard input
+```
+
+| Priority | Use it for |
+|----------|------------|
+| `info` (default) | good news and summaries: delivered without sound |
+| `warning` | something to look at soon |
+| `critical` | something to fix now |
+
+- Needs two variables: `TELEGRAM_BOT_TOKEN`, given by [@BotFather](https://t.me/BotFather), and `TELEGRAM_CHAT_ID`.
+- Exits with a non-zero code when the message was not sent, so that a script can react.
+
+The same crate is a library:
+
+```toml
+[dependencies]
+notif = { git = "https://github.com/iamjuli3n-cmd/homelab", tag = "v0.4.0" }
+```
+
+```rust
+use notif::{Notification, Priority, TelegramClient};
+
+fn main() -> Result<(), notif::Error> {
+    let alert = Notification::new("Disk sdb", "Failure announced").with_priority(Priority::Critical);
+    TelegramClient::from_env()?.send(&alert, "my-server")
+}
+```
+
+It can also ask questions with buttons and read the answers: see the
+[`conversation` example](crates/notif/examples/conversation.rs).
+
 ## smart-scan
 
 Disks keep error counters (SMART data) that often go up weeks before a failure. `smart-scan` reads them with `smartctl`
